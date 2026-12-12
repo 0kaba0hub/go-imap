@@ -54,6 +54,12 @@ type Conn struct {
 
 	// afterResp runs once the current command's tagged response is written.
 	afterResp func()
+
+	// compressing is set once a COMPRESS command was handed to the session
+	// (RFC 4978): a second one is refused.
+	compressing bool
+	// onTagged runs after every tagged response is written and flushed.
+	onTagged func()
 }
 
 func newConn(c net.Conn, server *Server) *Conn {
@@ -99,6 +105,29 @@ func (c *Conn) AfterResponse(fn func()) {
 	c.mutex.Lock()
 	c.afterResp = fn
 	c.mutex.Unlock()
+}
+
+// OnTaggedResponse runs fn after every tagged response is written and flushed,
+// for the rest of the connection. A proxy that compresses for the client
+// resets the compression dictionary there (RFC 4978 leaves the flush points
+// to the server; a reset at every tagged response keeps one command's data
+// out of the next one's compression).
+func (c *Conn) OnTaggedResponse(fn func()) {
+	c.mutex.Lock()
+	c.onTagged = fn
+	c.mutex.Unlock()
+}
+
+func (c *Conn) taggedResponseWritten(tag string) {
+	if tag == "" {
+		return
+	}
+	c.mutex.Lock()
+	fn := c.onTagged
+	c.mutex.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (c *Conn) runAfterResponse() {
@@ -352,6 +381,19 @@ func (c *Conn) readCommand(dec *imapwire.Decoder) error {
 		err = c.handleGetMetadata(dec)
 	case "SETMETADATA":
 		err = c.handleSetMetadata(dec)
+	case "COMPRESS":
+		if sess, ok := c.session.(SessionCompress); !ok || !sess.CompressAvailable() {
+			err = &imap.Error{Type: imap.StatusResponseTypeBad, Text: "Unknown command"}
+			break
+		}
+		sendOK = false
+		err = c.handleCompress(tag, dec)
+		if err == nil {
+			// The session answers the tag; nothing of this command is
+			// left on the line.
+			c.runAfterResponse()
+			return nil
+		}
 	default:
 		if c.state == imap.ConnStateNotAuthenticated {
 			// Don't allow a single unknown command before authentication to
@@ -520,8 +562,12 @@ func (c *Conn) canAuth() bool {
 
 func (c *Conn) writeStatusResp(tag string, statusResp *imap.StatusResponse) error {
 	enc := newResponseEncoder(c)
-	defer enc.end()
-	return writeStatusResp(enc.Encoder, tag, statusResp)
+	err := writeStatusResp(enc.Encoder, tag, statusResp)
+	enc.end()
+	if err == nil {
+		c.taggedResponseWritten(tag)
+	}
+	return err
 }
 
 func (c *Conn) writeContReq(text string) error {
@@ -531,9 +577,14 @@ func (c *Conn) writeContReq(text string) error {
 }
 
 func (c *Conn) writeCapabilityStatus(tag string, typ imap.StatusResponseType, text string) error {
+	caps := c.availableCaps()
 	enc := newResponseEncoder(c)
-	defer enc.end()
-	return writeCapabilityStatus(enc.Encoder, tag, typ, c.availableCaps(), text)
+	err := writeCapabilityStatus(enc.Encoder, tag, typ, caps, text)
+	enc.end()
+	if err == nil {
+		c.taggedResponseWritten(tag)
+	}
+	return err
 }
 
 func (c *Conn) checkState(state imap.ConnState) error {
