@@ -73,12 +73,7 @@ func (c *Conn) handleAuthenticate(tag string, dec *imapwire.Decoder) error {
 	}
 
 	enc := newResponseEncoder(c)
-	ended := false
-	defer func() {
-		if !ended {
-			enc.end()
-		}
-	}()
+	defer enc.end()
 
 	resp := initialResp
 	for {
@@ -117,13 +112,7 @@ func (c *Conn) handleAuthenticate(tag string, dec *imapwire.Decoder) error {
 
 	c.state = imap.ConnStateAuthenticated
 	text := fmt.Sprintf("%v authentication successful", mech)
-	werr := writeCapabilityOK(enc.Encoder, tag, c.availableCaps(), text)
-	enc.end()
-	ended = true
-	if werr == nil {
-		c.taggedResponseWritten(tag)
-	}
-	return werr
+	return writeCapabilityOK(enc.Encoder, tag, c.availableCaps(), text)
 }
 
 func decodeSASL(s string) ([]byte, error) {

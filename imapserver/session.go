@@ -201,9 +201,11 @@ type SessionCompress interface {
 	CompressAvailable() bool
 
 	// Compress is called once the server has checked the command: the
-	// mechanism is DEFLATE, no compression is active yet, and the client sent
+	// client is authenticated, the mechanism is DEFLATE, and the client sent
 	// nothing after the command line. The server writes no tagged response:
-	// whatever compresses the client's connection answers the tag. On an
-	// error the server answers the tag with it and compression stays off.
+	// whatever compresses the client's connection answers the tag, and
+	// refuses a second COMPRESS with NO [COMPRESSIONACTIVE]
+	// (imap.ResponseCodeCompressionActive), since only it knows compression
+	// is on. On an error the server answers the tag with it.
 	Compress(tag, mechanism string) error
 }
