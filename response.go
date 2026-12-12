@@ -27,6 +27,7 @@ const (
 	ResponseCodeBadCharset           ResponseCode = "BADCHARSET"
 	ResponseCodeCannot               ResponseCode = "CANNOT"
 	ResponseCodeClientBug            ResponseCode = "CLIENTBUG"
+	ResponseCodeCompressionActive    ResponseCode = "COMPRESSIONACTIVE" // RFC 4978
 	ResponseCodeContactAdmin         ResponseCode = "CONTACTADMIN"
 	ResponseCodeCorruption           ResponseCode = "CORRUPTION"
 	ResponseCodeExpired              ResponseCode = "EXPIRED"
