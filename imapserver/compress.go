@@ -9,7 +9,9 @@ import (
 
 // handleCompress checks a COMPRESS command (RFC 4978) and hands it to the
 // session, which starts compression and answers the tag itself. Only DEFLATE
-// is taken: other mechanisms cost far more memory to decompress.
+// is taken: other mechanisms cost far more memory to decompress. Whether
+// compression is already on is known only where it runs, so a second COMPRESS
+// is handed over too and refused there with NO [COMPRESSIONACTIVE].
 func (c *Conn) handleCompress(tag string, dec *imapwire.Decoder) error {
 	var mechanism string
 	if !dec.ExpectSP() || !dec.ExpectAtom(&mechanism) || !dec.ExpectCRLF() {
@@ -19,16 +21,6 @@ func (c *Conn) handleCompress(tag string, dec *imapwire.Decoder) error {
 		return err
 	}
 
-	c.mutex.Lock()
-	active := c.compressing
-	c.mutex.Unlock()
-	if active {
-		return &imap.Error{
-			Type: imap.StatusResponseTypeNo,
-			Code: imap.ResponseCodeCompressionActive,
-			Text: "COMPRESSION=DEFLATE already enabled",
-		}
-	}
 	if !strings.EqualFold(mechanism, "DEFLATE") {
 		return &imap.Error{
 			Type: imap.StatusResponseTypeNo,
@@ -44,11 +36,5 @@ func (c *Conn) handleCompress(tag string, dec *imapwire.Decoder) error {
 		}
 	}
 
-	if err := c.session.(SessionCompress).Compress(tag, "DEFLATE"); err != nil {
-		return err
-	}
-	c.mutex.Lock()
-	c.compressing = true
-	c.mutex.Unlock()
-	return nil
+	return c.session.(SessionCompress).Compress(tag, "DEFLATE")
 }

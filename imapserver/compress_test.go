@@ -193,7 +193,8 @@ func TestCompressOfferedOnlyAfterLoginWhenAvailable(t *testing.T) {
 }
 
 // The server hands COMPRESS to the session and writes no tagged response of
-// its own; a second COMPRESS is NO [COMPRESSIONACTIVE].
+// its own. It keeps no state of its own about compression: a second COMPRESS
+// reaches the session too, which alone knows whether it compresses.
 func TestCompressHandedToTheSession(t *testing.T) {
 	cc := newCompressConn(t, true, compressCaps)
 	cc.login()
@@ -204,15 +205,13 @@ func TestCompressHandedToTheSession(t *testing.T) {
 	if l := cc.line(); !strings.HasPrefix(l, "c OK") {
 		t.Fatalf("after COMPRESS: %q", l)
 	}
-	if got := cc.sess.seen(); len(got) != 1 || got[0] != "b DEFLATE" {
+	cc.compressed("d", 2)
+	cc.send("e NOOP\r\n")
+	if l := cc.line(); !strings.HasPrefix(l, "e OK") {
+		t.Fatalf("after the second COMPRESS: %q", l)
+	}
+	if got := cc.sess.seen(); len(got) != 2 || got[0] != "b DEFLATE" || got[1] != "d DEFLATE" {
 		t.Fatalf("session saw %v", got)
-	}
-	cc.send("d COMPRESS DEFLATE\r\n")
-	if l := cc.until("d "); l != "d NO [COMPRESSIONACTIVE] COMPRESSION=DEFLATE already enabled" {
-		t.Fatalf("second COMPRESS: %q", l)
-	}
-	if got := cc.sess.seen(); len(got) != 1 {
-		t.Fatalf("second COMPRESS handed to the session: %v", got)
 	}
 }
 
@@ -295,30 +294,39 @@ func TestCompressSessionError(t *testing.T) {
 	}
 }
 
-// The hook runs once for every tagged response, LOGIN's included, never for
-// untagged ones, and only once the response is on the wire.
+// The hook runs once for every tagged response, whichever function wrote it,
+// never for untagged ones or a COMPRESS handed to the session. Each family of
+// commands that writes its own tagged line is here.
 func TestOnTaggedResponseRunsForEveryTaggedResponse(t *testing.T) {
-	cc := newCompressConn(t, true, compressCaps)
+	cc := newCompressConn(t, true, imap.CapSet{
+		imap.CapIMAP4rev1: {}, imap.CapCompressDeflate: {}, imap.CapMove: {}, imap.CapID: {}, imap.CapUIDPlus: {},
+	})
 	if n := cc.taggedCount(); n != 0 {
 		t.Fatalf("the greeting counted as tagged: %d", n)
 	}
-	cc.login()
-	waitTagged(t, cc, 1)
-	cc.send("b SELECT INBOX\r\n")
-	cc.until("b ")
-	waitTagged(t, cc, 2)
-	cc.send("c CAPABILITY\r\n")
-	cc.until("c ")
-	waitTagged(t, cc, 3)
-	cc.send("d COMPRESS ZSTD\r\n")
-	cc.until("d ")
-	waitTagged(t, cc, 4)
-	// A COMPRESS handed to the session writes no tagged response, so the
-	// hook does not run for it.
+	want := 0
+	step := func(tag, cmd, status string) {
+		t.Helper()
+		cc.send(cmd)
+		if l := cc.until(tag + " "); !strings.HasPrefix(l, tag+" "+status) {
+			t.Fatalf("%q answered %q, want %s", strings.TrimSpace(cmd), l, status)
+		}
+		want++
+		waitTagged(t, cc, want)
+	}
+	step("i", "i ID (\"name\" \"test\")\r\n", "OK")                       // ID: its own tagged OK
+	step("a", "a AUTHENTICATE PLAIN AHUAcA==\r\n", "OK [CAPABILITY")      // AUTHENTICATE: CAPABILITY OK
+	step("s", "s SELECT INBOX\r\n", "OK")                                 // SELECT: its own tagged OK
+	step("p", "p APPEND INBOX {11+}\r\nhello world\r\n", "OK [APPENDUID") // APPEND
+	step("o", "o CREATE Other\r\n", "OK")                                 // the common path
+	step("c", "c COPY 1 Other\r\n", "OK [COPYUID")                        // COPY: COPYUID OK
+	step("m", "m UID MOVE 1 Other\r\n", "OK")                             // MOVE: untagged EXPUNGE, then OK
+	step("n", "n SELECT Missing\r\n", "NO")                               // a NO
+	step("b", "b FOO\r\n", "BAD")                                         // a BAD
+	step("z", "z COMPRESS ZSTD\r\n", "NO")                                // a COMPRESS refused by the server
+	// A COMPRESS handed to the session writes no tagged response.
 	cc.compressed("e", 1)
-	cc.send("f NOOP\r\n")
-	cc.until("f ")
-	waitTagged(t, cc, 5)
+	step("f", "f NOOP\r\n", "OK")
 }
 
 func waitTagged(t *testing.T, cc *compressConn, want int) {
