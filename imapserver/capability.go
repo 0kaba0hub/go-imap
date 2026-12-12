@@ -105,6 +105,12 @@ func (c *Conn) availableCaps() []imap.Cap {
 			imap.CapNotify,    // RFC 5465 — see notify.go
 		})
 
+		// COMPRESS=DEFLATE — RFC 4978, for a session whose connection can
+		// be compressed
+		if sess, ok := c.session.(SessionCompress); ok && available.Has(imap.CapCompressDeflate) && sess.CompressAvailable() {
+			caps = append(caps, imap.CapCompressDeflate)
+		}
+
 		// METADATA capability
 		if _, ok := c.session.(SessionMetadata); ok && available.Has(imap.CapMetadata) {
 			caps = append(caps, imap.CapMetadata)

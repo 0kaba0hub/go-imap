@@ -190,3 +190,20 @@ type SessionMetadata interface {
 	// To remove an entry, set its value to nil.
 	SetMetadata(mailbox string, entries map[string]*[]byte) error
 }
+
+// SessionCompress is an IMAP session which takes COMPRESS (RFC 4978) for a
+// proxy in front of the server that compresses the client's connection.
+type SessionCompress interface {
+	Session
+
+	// CompressAvailable reports whether this connection can be compressed:
+	// COMPRESS=DEFLATE is offered and the command accepted only then.
+	CompressAvailable() bool
+
+	// Compress is called once the server has checked the command: the
+	// mechanism is DEFLATE, no compression is active yet, and the client sent
+	// nothing after the command line. The server writes no tagged response:
+	// whatever compresses the client's connection answers the tag. On an
+	// error the server answers the tag with it and compression stays off.
+	Compress(tag, mechanism string) error
+}
