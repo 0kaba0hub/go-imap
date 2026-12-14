@@ -82,6 +82,18 @@ func (dec *Decoder) mustUnreadByte() {
 	dec.readBytes--
 }
 
+// PeekFold reports whether the input goes on with s, compared without case,
+// without consuming anything. Only bytes already buffered are looked at, so
+// it never waits on the connection: a command line arrives in one piece, and
+// a split one only reads as not matching.
+func (dec *Decoder) PeekFold(s string) bool {
+	if dec.err != nil || dec.literal || dec.r.Buffered() < len(s) {
+		return false
+	}
+	b, err := dec.r.Peek(len(s))
+	return err == nil && strings.EqualFold(string(b), s)
+}
+
 // Err returns the decoder error, if any.
 func (dec *Decoder) Err() error {
 	return dec.err
