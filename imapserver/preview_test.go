@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
@@ -37,6 +38,12 @@ func (s *previewSession) Fetch(w *imapserver.FetchWriter, _ imap.NumSet, options
 }
 
 func previewServer(t *testing.T, text *string) (*previewSession, func(line string) []string) {
+	t.Helper()
+	sess, run, _, _ := previewConn(t, text)
+	return sess, run
+}
+
+func previewConn(t *testing.T, text *string) (*previewSession, func(line string) []string, net.Conn, *bufio.Reader) {
 	t.Helper()
 	mem := imapmemserver.New()
 	user := imapmemserver.NewUser("u", "p")
@@ -83,7 +90,7 @@ func previewServer(t *testing.T, text *string) (*previewSession, func(line strin
 	}
 	run("LOGIN u p")
 	run("SELECT INBOX")
-	return sess, run
+	return sess, run, nc, rd
 }
 
 // PREVIEW is read with and without (LAZY), in a list and alone, and the
@@ -167,5 +174,52 @@ func TestPreviewIsOfferedAfterLogin(t *testing.T) {
 	_, run := previewServer(t, nil)
 	if out := strings.Join(run("CAPABILITY"), ""); !strings.Contains(out, " PREVIEW") {
 		t.Errorf("CAPABILITY %q does not offer PREVIEW", out)
+	}
+}
+
+// The same commands written one byte at a time parse as they do written
+// whole: the choice between PREVIEW's list and the FETCH modifiers rests on
+// the bytes, not on how much of the line had arrived.
+func TestPreviewParsesTheSameWhenTheLineArrivesInBytes(t *testing.T) {
+	for _, tc := range []struct {
+		cmd          string
+		lazy         bool
+		changedSince uint64
+	}{
+		{"FETCH 1 PREVIEW (LAZY)", true, 0},
+		{"FETCH 1 PREVIEW (lazy)", true, 0},
+		{"FETCH 1 PREVIEW (CHANGEDSINCE 5)", false, 5},
+		{"FETCH 1 PREVIEW", false, 0},
+		{"FETCH 1 (PREVIEW (LAZY) UID)", true, 0},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			text := "hello"
+			sess, _, nc, rd := previewConn(t, &text)
+			line := "b " + tc.cmd + "\r\n"
+			for i := 0; i < len(line); i++ {
+				if _, err := nc.Write([]byte{line[i]}); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			for {
+				l, err := rd.ReadString('\n')
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.HasPrefix(l, "b ") {
+					if !strings.Contains(l, " OK ") {
+						t.Fatalf("answered %q", l)
+					}
+					break
+				}
+			}
+			if len(sess.got) != 1 || sess.got[0].Preview == nil {
+				t.Fatalf("PREVIEW not asked for: %+v", sess.got)
+			}
+			if o := sess.got[0]; o.Preview.Lazy != tc.lazy || o.ChangedSince != tc.changedSince {
+				t.Errorf("lazy=%v changedsince=%d, want %v %d", o.Preview.Lazy, o.ChangedSince, tc.lazy, tc.changedSince)
+			}
+		})
 	}
 }
