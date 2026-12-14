@@ -82,6 +82,24 @@ func (dec *Decoder) mustUnreadByte() {
 	dec.readBytes--
 }
 
+// PeekFold reports whether the input goes on with s, compared without case,
+// without consuming anything. It looks at one byte more only once the bytes
+// before it matched, so the answer depends on the bytes alone, not on how
+// they arrived. s must not hold CR or LF: the command line's CRLF then ends
+// a mismatch inside the line, and the peek never waits for the next command.
+func (dec *Decoder) PeekFold(s string) bool {
+	if dec.err != nil || dec.literal {
+		return false
+	}
+	for i := 1; i <= len(s); i++ {
+		b, err := dec.r.Peek(i)
+		if err != nil || !strings.EqualFold(string(b[i-1]), string(s[i-1])) {
+			return false
+		}
+	}
+	return true
+}
+
 // Err returns the decoder error, if any.
 func (dec *Decoder) Err() error {
 	return dec.err

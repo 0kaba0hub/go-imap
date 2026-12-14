@@ -143,6 +143,13 @@ func handleFetchAtt(dec *imapwire.Decoder, attName string, options *imap.FetchOp
 	case "THREADID":
 		// RFC 8474 §5.4 (OBJECTID). Emitted via WriteThreadID.
 		options.ThreadID = true
+	case "PREVIEW":
+		// RFC 8970 §3.1. Emitted via WritePreview.
+		preview, err := readPreviewModifiers(dec)
+		if err != nil {
+			return err
+		}
+		options.Preview = preview
 	case "RFC822": // equivalent to BODY[]
 		bs := &imap.FetchItemBodySection{}
 		writerOptions.obsolete[bs] = attName
@@ -219,6 +226,43 @@ func handleFetchAtt(dec *imapwire.Decoder, attName string, options *imap.FetchOp
 		return newClientBugError("Unknown FETCH data item")
 	}
 	return nil
+}
+
+// readPreviewModifiers reads the optional modifier list after PREVIEW
+// (RFC 8970 §6):
+//
+//	fetch-att   =/ "PREVIEW" [SP "(" preview-mod *(SP preview-mod) ")"]
+//	preview-mod =  "LAZY"
+//
+// Without the parentheses, "PREVIEW (" is also how a single fetch-att
+// followed by the FETCH modifiers of RFC 7162 starts ("FETCH 1 PREVIEW
+// (CHANGEDSINCE 5)"), so the list is taken as PREVIEW's only when its first
+// word is LAZY, decided on the bytes themselves however they were split on
+// the way. LAZY is the only modifier RFC 8970 defines; once the list is
+// PREVIEW's, any other word is a client error.
+func readPreviewModifiers(dec *imapwire.Decoder) (*imap.FetchItemPreview, error) {
+	preview := &imap.FetchItemPreview{}
+	if !dec.PeekFold(" (LAZY ") && !dec.PeekFold(" (LAZY)") {
+		return preview, nil
+	}
+	if !dec.ExpectSP() {
+		return nil, dec.Err()
+	}
+	err := dec.ExpectList(func() error {
+		var name string
+		if !dec.ExpectAtom(&name) {
+			return dec.Err()
+		}
+		if !strings.EqualFold(name, "LAZY") {
+			return newClientBugError("Unknown PREVIEW modifier")
+		}
+		preview.Lazy = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return preview, nil
 }
 
 func handleFetchBodyStructure(options *imap.FetchOptions, writerOptions *fetchWriterOptions, extended bool) {
@@ -504,6 +548,25 @@ func (w *FetchResponseWriter) WriteThreadID(id string) {
 		return
 	}
 	w.enc.Special('(').Atom(id).Special(')')
+}
+
+// WritePreview writes the message's preview text (RFC 8970 §3.2). A nil text
+// is written as NIL, which RFC 8970 §4.1 allows only for a PREVIEW (LAZY)
+// request the server could not answer without delay; a message with no
+// preview has an empty text, not a nil one. Text that is not plain ASCII
+// goes out as a literal:
+//
+//	PREVIEW "text"
+//	PREVIEW {200}
+//	PREVIEW NIL
+func (w *FetchResponseWriter) WritePreview(text *string) {
+	w.writeItemSep()
+	w.enc.Atom("PREVIEW").SP()
+	if text == nil {
+		w.enc.NIL()
+		return
+	}
+	w.enc.String(*text)
 }
 
 // WriteInternalDate writes the message's internal date.
