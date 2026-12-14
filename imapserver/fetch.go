@@ -237,7 +237,8 @@ func handleFetchAtt(dec *imapwire.Decoder, attName string, options *imap.FetchOp
 // Without the parentheses, "PREVIEW (" is also how a single fetch-att
 // followed by the FETCH modifiers of RFC 7162 starts ("FETCH 1 PREVIEW
 // (CHANGEDSINCE 5)"), so the list is taken as PREVIEW's only when its first
-// word is LAZY. LAZY is the only modifier RFC 8970 defines; once the list is
+// word is LAZY, decided on the bytes themselves however they were split on
+// the way. LAZY is the only modifier RFC 8970 defines; once the list is
 // PREVIEW's, any other word is a client error.
 func readPreviewModifiers(dec *imapwire.Decoder) (*imap.FetchItemPreview, error) {
 	preview := &imap.FetchItemPreview{}
