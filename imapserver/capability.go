@@ -103,6 +103,7 @@ func (c *Conn) availableCaps() []imap.Cap {
 			imap.CapQResync,   // RFC 7162 §4 — see enable.go, expunge.go, select.go
 			imap.CapObjectID,  // RFC 8474 — see select.go, status.go, fetch.go
 			imap.CapNotify,    // RFC 5465 — see notify.go
+			imap.CapPreview,   // RFC 8970 — see fetch.go
 		})
 
 		// COMPRESS=DEFLATE — RFC 4978, for a session whose connection can

@@ -21,6 +21,7 @@ type FetchOptions struct {
 	ModSeq            bool                          // requires CONDSTORE
 	EmailID           bool                          // requires OBJECTID
 	ThreadID          bool                          // requires OBJECTID
+	Preview           *FetchItemPreview             // requires PREVIEW
 
 	ChangedSince uint64 // requires CONDSTORE
 
@@ -30,6 +31,14 @@ type FetchOptions struct {
 	// §3.2.10). Only valid on UID FETCH; the server returns BAD
 	// otherwise.
 	Vanished bool // requires QRESYNC
+}
+
+// FetchItemPreview contains FETCH options for the PREVIEW data item
+// (RFC 8970).
+type FetchItemPreview struct {
+	// Lazy asks for the preview only if it can be had without undue delay
+	// (RFC 8970 §4.1); the server then answers NIL when it cannot.
+	Lazy bool
 }
 
 // FetchItemBodyStructure contains FETCH options for the body structure.
