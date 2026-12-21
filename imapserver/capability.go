@@ -113,7 +113,7 @@ func (c *Conn) availableCaps() []imap.Cap {
 		}
 
 		// METADATA capability
-		if _, ok := c.session.(SessionMetadata); ok && available.Has(imap.CapMetadata) {
+		if _, ok := c.session.(SessionMetadata); ok && available.Has(imap.CapMetadata) && metadataAvailable(c.session) {
 			caps = append(caps, imap.CapMetadata)
 		}
 
@@ -152,4 +152,13 @@ func addAvailableCaps(caps *[]imap.Cap, available imap.CapSet, l []imap.Cap) {
 			*caps = append(*caps, c)
 		}
 	}
+}
+
+// metadataAvailable is false only for a session that says METADATA is off for
+// its client.
+func metadataAvailable(sess Session) bool {
+	if m, ok := sess.(SessionMetadataAvailable); ok {
+		return m.MetadataAvailable()
+	}
+	return true
 }
