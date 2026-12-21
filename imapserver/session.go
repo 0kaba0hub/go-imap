@@ -191,6 +191,16 @@ type SessionMetadata interface {
 	SetMetadata(mailbox string, entries map[string]*[]byte) error
 }
 
+// SessionMetadataAvailable is a SessionMetadata whose METADATA may be off for
+// this client while the server has it: METADATA is listed in CAPABILITY only
+// when MetadataAvailable reports true. The commands still reach the session,
+// which decides what they may read and write.
+type SessionMetadataAvailable interface {
+	SessionMetadata
+
+	MetadataAvailable() bool
+}
+
 // SessionCompress is an IMAP session which takes COMPRESS (RFC 4978) for a
 // proxy in front of the server that compresses the client's connection.
 type SessionCompress interface {
