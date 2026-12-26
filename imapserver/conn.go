@@ -56,7 +56,7 @@ type Conn struct {
 	afterResp func()
 
 	// onTagged runs after every tagged response is written and flushed.
-	onTagged func()
+	onTagged func(tag string)
 }
 
 func newConn(c net.Conn, server *Server) *Conn {
@@ -105,11 +105,12 @@ func (c *Conn) AfterResponse(fn func()) {
 }
 
 // OnTaggedResponse runs fn after every tagged response is written and flushed,
-// for the rest of the connection. A proxy that compresses for the client
-// resets the compression dictionary there (RFC 4978 leaves the flush points
-// to the server; a reset at every tagged response keeps one command's data
-// out of the next one's compression).
-func (c *Conn) OnTaggedResponse(fn func()) {
+// for the rest of the connection, with the response's tag. A proxy that
+// compresses for the client resets the compression dictionary there (RFC 4978
+// leaves the flush points to the server; a reset at every tagged response
+// keeps one command's data out of the next one's compression), and a proxy
+// that keeps the commands in flight takes the tagged one off its list.
+func (c *Conn) OnTaggedResponse(fn func(tag string)) {
 	c.mutex.Lock()
 	c.onTagged = fn
 	c.mutex.Unlock()
@@ -118,12 +119,12 @@ func (c *Conn) OnTaggedResponse(fn func()) {
 // taggedResponseWritten is called from readCommand, the one place every
 // command's tagged response passes: after the response the handler wrote
 // itself, or the one readCommand wrote for it.
-func (c *Conn) taggedResponseWritten() {
+func (c *Conn) taggedResponseWritten(tag string) {
 	c.mutex.Lock()
 	fn := c.onTagged
 	c.mutex.Unlock()
 	if fn != nil {
-		fn()
+		fn(tag)
 	}
 }
 
@@ -228,6 +229,15 @@ func (c *Conn) serve() {
 	if greetingData != nil && greetingData.PreAuth {
 		c.state = imap.ConnStateAuthenticated
 		statusType = imap.StatusResponseTypePreAuth
+		if r := greetingData.Resume; r != nil {
+			for cap := range r.Enabled {
+				c.enabled[cap] = struct{}{}
+			}
+			if r.Selected {
+				c.state = imap.ConnStateSelected
+				c.readOnly = r.ReadOnly
+			}
+		}
 	}
 	if err := c.writeCapabilityStatus("", statusType, "IMAP server ready"); err != nil {
 		c.server.logger().Printf("failed to write greeting: %v", err)
@@ -433,7 +443,7 @@ func (c *Conn) readCommand(dec *imapwire.Decoder) error {
 	} else {
 		if !sendOK {
 			// The handler wrote the tagged response itself.
-			c.taggedResponseWritten()
+			c.taggedResponseWritten(tag)
 			c.runAfterResponse()
 			return nil
 		}
@@ -447,7 +457,7 @@ func (c *Conn) readCommand(dec *imapwire.Decoder) error {
 	}
 	werr := c.writeStatusResp(tag, resp)
 	if werr == nil {
-		c.taggedResponseWritten()
+		c.taggedResponseWritten(tag)
 	}
 	c.runAfterResponse()
 	if werr != nil {
