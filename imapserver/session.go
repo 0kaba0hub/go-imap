@@ -20,6 +20,21 @@ var ErrAuthFailed = errAuthFailed
 // GreetingData is the data associated with an IMAP greeting.
 type GreetingData struct {
 	PreAuth bool
+	// Resume, with PreAuth, starts the connection in the state a session had
+	// on another server: the extensions its client enabled, and a selected
+	// mailbox the session has already opened. A proxy that moves a session
+	// between servers sets it; the client sees no SELECT or ENABLE.
+	Resume *ResumeState
+}
+
+// ResumeState is the connection state a resumed session starts in.
+type ResumeState struct {
+	// Enabled are the extensions the client enabled (ENABLE, or CONDSTORE
+	// turned on by a command).
+	Enabled imap.CapSet
+	// Selected says the session has a mailbox open; ReadOnly that it was
+	// opened with EXAMINE.
+	Selected, ReadOnly bool
 }
 
 // NumKind describes how a number should be interpreted: either as a sequence
