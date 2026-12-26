@@ -53,8 +53,8 @@ type compressConn struct {
 	sess *compressSession
 	conn *imapserver.Conn
 
-	mu     sync.Mutex
-	tagged int
+	mu   sync.Mutex
+	tags []string
 }
 
 func newCompressConn(t *testing.T, available bool, caps imap.CapSet) *compressConn {
@@ -69,9 +69,9 @@ func newCompressConn(t *testing.T, available bool, caps imap.CapSet) *compressCo
 		NewSession: func(c *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			cc.sess = &compressSession{UserSession: imapmemserver.NewUserSession(user), available: available}
 			cc.conn = c
-			c.OnTaggedResponse(func() {
+			c.OnTaggedResponse(func(tag string) {
 				cc.mu.Lock()
-				cc.tagged++
+				cc.tags = append(cc.tags, tag)
 				cc.mu.Unlock()
 			})
 			close(ready)
@@ -128,7 +128,13 @@ func (cc *compressConn) until(prefix string) string {
 func (cc *compressConn) taggedCount() int {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
-	return cc.tagged
+	return len(cc.tags)
+}
+
+func (cc *compressConn) taggedTags() []string {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	return append([]string(nil), cc.tags...)
 }
 
 func (cc *compressConn) login() {
@@ -327,6 +333,11 @@ func TestOnTaggedResponseRunsForEveryTaggedResponse(t *testing.T) {
 	// A COMPRESS handed to the session writes no tagged response.
 	cc.compressed("e", 1)
 	step("f", "f NOOP\r\n", "OK")
+	// Each run carries its own response's tag, in order; the handed-over
+	// COMPRESS has none.
+	if got, want := strings.Join(cc.taggedTags(), " "), "i a s p o c m n b z f"; got != want {
+		t.Fatalf("tags %q, want %q", got, want)
+	}
 }
 
 func waitTagged(t *testing.T, cc *compressConn, want int) {
