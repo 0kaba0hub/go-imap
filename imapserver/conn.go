@@ -229,6 +229,15 @@ func (c *Conn) serve() {
 	if greetingData != nil && greetingData.PreAuth {
 		c.state = imap.ConnStateAuthenticated
 		statusType = imap.StatusResponseTypePreAuth
+		if r := greetingData.Resume; r != nil {
+			for cap := range r.Enabled {
+				c.enabled[cap] = struct{}{}
+			}
+			if r.Selected {
+				c.state = imap.ConnStateSelected
+				c.readOnly = r.ReadOnly
+			}
+		}
 	}
 	if err := c.writeCapabilityStatus("", statusType, "IMAP server ready"); err != nil {
 		c.server.logger().Printf("failed to write greeting: %v", err)
